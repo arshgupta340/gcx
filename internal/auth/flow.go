@@ -26,6 +26,7 @@ import (
 
 	"github.com/grafana/gcx/internal/deeplink"
 	"github.com/grafana/gcx/internal/httputils"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 )
 
@@ -97,6 +98,10 @@ type Options struct {
 	// serves the stack launcher when no stack endpoint is known yet. Empty
 	// means https://grafana.com. It must be a trusted Grafana Cloud origin.
 	LaunchOrigin string
+
+	// DeviceName labels the login's authorization grant in Grafana. It is not a
+	// secret. Empty means the host name.
+	DeviceName string
 
 	// Signup opens the Grafana Cloud account creation page first, for a person
 	// who has no account yet. That page returns to the stack launcher once the
@@ -246,13 +251,19 @@ func (f *Flow) runWithCallbackServer(ctx context.Context) (*Result, error) {
 	defer paste.Close()
 	switch {
 	case paste == nil:
-		manualCommand := "gcx login --oauth-manual"
-		switch {
-		case f.endpoint == "" && f.opts.ManualCommand != "":
-			manualCommand = f.opts.ManualCommand
-		case f.endpoint == "":
-			// Without --cloud a rerun with no server has no launcher to go to.
-			manualCommand = "gcx login --cloud --oauth-manual"
+		manualCommand := f.opts.ManualCommand
+		if f.endpoint != "" || manualCommand == "" {
+			args := []string{"gcx", "login"}
+			if f.endpoint == "" {
+				// Without --cloud a rerun with no server has no launcher to go to.
+				args = append(args, "--cloud")
+			}
+			args = append(args, "--oauth-manual")
+			if f.opts.DeviceName != "" {
+				// Without it the rerun sends the host name.
+				args = append(args, "--oauth-device-name", f.opts.DeviceName)
+			}
+			manualCommand = cmdio.ShellCommand(args)
 		}
 		printRemoteSessionHint(f.writer, port, manualCommand)
 		fmt.Fprintln(f.writer, "Waiting for authentication...")
@@ -378,11 +389,17 @@ func (f *Flow) buildAuthURL(port int, state, codeChallenge string) string {
 		consent += "&scopes=" + url.QueryEscape(strings.Join(f.opts.Scopes, ","))
 	}
 
-	// The host name comes last: it is the one value gcx does not control, and
+	deviceName := f.opts.DeviceName
+	if deviceName == "" {
+		if hostname, err := os.Hostname(); err == nil {
+			deviceName = hostname
+		}
+	}
+	// The device name comes last: it is the one value gcx does not control, and
 	// on the signup route Grafana may unescape the consent query once more, so
 	// an & or # in it can then only cut the name itself short.
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		consent += "&device_name=" + url.QueryEscape(hostname)
+	if deviceName != "" {
+		consent += "&device_name=" + url.QueryEscape(deviceName)
 	}
 
 	endpoint := strings.TrimSuffix(f.endpoint, "/")

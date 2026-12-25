@@ -17,6 +17,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -423,6 +424,77 @@ func TestLauncherAndSignupURLs(t *testing.T) {
 	}
 }
 
+// TestConsentURLDeviceName pins the name the consent page receives on both
+// login routes: the host name unless one is set, encoded so that no character
+// in it can change another parameter.
+func TestConsentURLDeviceName(t *testing.T) {
+	t.Parallel()
+
+	hostname, err := os.Hostname()
+	require.NoError(t, err)
+
+	routes := []struct {
+		name     string
+		endpoint string
+	}{
+		{name: "stack", endpoint: "https://mystack.grafana.net"},
+		{name: "launcher"},
+	}
+	names := []struct {
+		name       string
+		deviceName string
+		want       string
+	}{
+		{name: "unset uses the host name", want: hostname},
+		{name: "override", deviceName: "gcx:production@workstation-01", want: "gcx:production@workstation-01"},
+		{name: "reserved characters", deviceName: "é a+b%26&state=x#y?z=/", want: "é a+b%26&state=x#y?z=/"},
+	}
+	for _, route := range routes {
+		for _, tc := range names {
+			t.Run(route.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				params := func(deviceName string) url.Values {
+					flow := auth.NewFlow(route.endpoint, auth.Options{DeviceName: deviceName})
+					_, entryURL := flow.AuthAndEntryURLs(54399, "synthetic-state", "synthetic-challenge")
+					return consentParams(t, entryURL)
+				}
+				got, without := params(tc.deviceName), params("")
+				assert.Equal(t, []string{tc.want}, got["device_name"])
+				got.Del("device_name")
+				without.Del("device_name")
+				assert.Equal(t, without, got, "the name must not change any other parameter")
+			})
+		}
+	}
+}
+
+// TestFlowRun_SendsTheDeviceName runs both flows, because each one builds its
+// own consent URL.
+func TestFlowRun_SendsTheDeviceName(t *testing.T) {
+	localSessionForTest(t)
+	const deviceName = "gcx:production@workstation 01"
+
+	t.Run("callback server", func(t *testing.T) {
+		browser := recordBrowser(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := startFlow(ctx, auth.NewFlow("https://mystack.grafana.net", auth.Options{Writer: io.Discard, DeviceName: deviceName}))
+		assert.Equal(t, deviceName, consentParams(t, browser.next(t)).Get("device_name"))
+		cancel()
+		require.ErrorIs(t, waitForOutcome(t, done).err, context.Canceled)
+	})
+
+	t.Run("manual", func(t *testing.T) {
+		var out bytes.Buffer
+		_, err := auth.NewFlow("https://mystack.grafana.net", auth.Options{
+			Manual: true, Writer: &out, Reader: strings.NewReader(""), DeviceName: deviceName,
+		}).Run(t.Context())
+		require.Error(t, err, "no redirect URL was pasted")
+		assert.Contains(t, out.String(), "&device_name=gcx%3Aproduction%40workstation+01\n")
+	})
+}
+
 func keys(q url.Values) []string {
 	out := make([]string, 0, len(q))
 	for key := range q {
@@ -804,6 +876,36 @@ func TestFlowRun_LauncherSSHHintKeepsCloud(t *testing.T) {
 	assert.Contains(t, out.String(), "gcx login --cloud --oauth-manual")
 	cancel()
 	require.ErrorIs(t, waitForOutcome(t, done).err, context.Canceled)
+}
+
+// TestFlowRun_SSHHintKeepsTheDeviceName checks that the rerun the SSH hint
+// names sends the chosen name again instead of the host name.
+func TestFlowRun_SSHHintKeepsTheDeviceName(t *testing.T) {
+	remoteSessionForTest(t)
+	t.Setenv("GCX_AGENT_MODE", "1") // no paste watcher, so the hint prints
+	agent.ResetForTesting()
+	recordBrowser(t)
+
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		want     []string
+	}{
+		{name: "stack", endpoint: "https://mystack.grafana.net", want: []string{"gcx", "login", "--oauth-manual"}},
+		{name: "launcher", want: []string{"gcx", "login", "--cloud", "--oauth-manual"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out syncBuffer
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := startFlow(ctx, auth.NewFlow(tc.endpoint, auth.Options{Writer: &out, DeviceName: "my laptop"}))
+			waitForOutput(t, &out, "Waiting for authentication...")
+			want := cmdio.ShellCommand(append(tc.want, "--oauth-device-name", "my laptop"))
+			assert.Contains(t, out.String(), "Run it again with "+want+".")
+			cancel()
+			require.ErrorIs(t, waitForOutcome(t, done).err, context.Canceled)
+		})
+	}
 }
 
 // TestTerminalDeviceCandidates pins which paths the macOS fallback may open:

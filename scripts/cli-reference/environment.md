@@ -6,6 +6,7 @@ The release renderer adds these entries to the reference generated from configur
 | --- | --- | --- |
 | `GRAFANA_CLOUD_STACK` | context | Selected stack's Grafana Cloud slug |
 | `GCX_CONFIG` | global | Config file path override |
+| `GCX_OAUTH_DEVICE_NAME` | `gcx login` | Name that labels the authorization grant of a `gcx login` browser login in Grafana. `--oauth-device-name` takes precedence. Blank values are ignored, and the default is the host name. |
 | `NO_COLOR` | global | Disable color output ([no-color.org](https://no-color.org/)) |
 | `GRAFANA_PROVIDER_SLO_TOKEN` | slo | token |
 | `GRAFANA_PROVIDER_SLO_ORG_ID` | slo | org-id |

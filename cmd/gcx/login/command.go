@@ -1,6 +1,7 @@
 package login
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,8 @@ type loginOpts struct {
 	AllowServerOverride bool
 	OAuthCallbackPort   int
 	OAuthManual         bool
+	OAuthDeviceName     string
+	OAuthDeviceNameSet  bool
 	OrgID               int
 
 	// signup marks the `gcx signup` command, which shares this pipeline. It
@@ -114,6 +117,7 @@ func (opts *loginOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&opts.AllowServerOverride, "allow-server-override", false, "Allow re-pointing an existing context at a different server URL")
 	flags.IntVar(&opts.OAuthCallbackPort, "oauth-callback-port", 0, oauthCallbackPortUsage)
 	flags.BoolVar(&opts.OAuthManual, "oauth-manual", false, oauthManualUsage+". Implies --oauth")
+	flags.StringVar(&opts.OAuthDeviceName, "oauth-device-name", "", "Name that labels this browser OAuth login's authorization grant in Grafana (defaults to GCX_OAUTH_DEVICE_NAME, then the host name). Not a secret: it is visible in the grant")
 	flags.IntVar(&opts.OrgID, "org-id", 0, "Grafana organization ID (defaults to 1 for on-prem)")
 }
 
@@ -192,6 +196,15 @@ func (opts *loginOpts) Validate(args []string) error {
 			},
 		}
 	}
+	// Fail instead of falling back: a script whose variable is unset would
+	// otherwise send the host name that the flag was meant to replace.
+	opts.OAuthDeviceName = strings.TrimSpace(opts.OAuthDeviceName)
+	if opts.OAuthDeviceNameSet && opts.OAuthDeviceName == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--oauth-device-name must not be empty",
+			Suggestions: []string{"Pass a name, or leave the flag out to use GCX_OAUTH_DEVICE_NAME or the host name"},
+		}
+	}
 	// --oauth-manual is a complete selection on its own. Fold it into OAuth
 	// here, after the conflict checks above, so the opts are self-consistent for
 	// every gate that reads OAuth later.
@@ -241,11 +254,16 @@ Auth sources (for non-interactive use):
   gcx login --yes --server https://localhost:3000 --token glsa_xxx`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.UserSet = cmd.Flags().Changed("user")
+			opts.OAuthDeviceNameSet = cmd.Flags().Changed("oauth-device-name")
 			opts.Token = strings.TrimSpace(opts.Token)
 			opts.CloudToken = strings.TrimSpace(opts.CloudToken)
 			if err := opts.Validate(args); err != nil {
 				return err
 			}
+			// Read here, not in runLogin: gcx signup shares that, and on its
+			// route an & or % in a chosen name may not survive (see buildAuthURL
+			// in internal/auth).
+			opts.OAuthDeviceName = cmp.Or(opts.OAuthDeviceName, strings.TrimSpace(os.Getenv("GCX_OAUTH_DEVICE_NAME")))
 			return runLogin(cmd, opts, args)
 		},
 	}
@@ -522,6 +540,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 			GrafanaUser:                 flags.User,
 			OAuthCallbackPort:           flags.OAuthCallbackPort,
 			OAuthManual:                 flags.OAuthManual,
+			OAuthDeviceName:             flags.OAuthDeviceName,
 			Reader:                      cmd.InOrStdin(),
 			Yes:                         flags.Yes,
 			Interactive:                 isInteractive,

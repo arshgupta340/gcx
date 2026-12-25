@@ -145,6 +145,20 @@ func TestSignupFlagsAreOnlyTheBrowserOnes(t *testing.T) {
 	}
 }
 
+// TestSignupIgnoresTheDeviceNameVariable keeps signup on the host name: its
+// route may unescape the consent query once more, which a chosen name with an
+// & or % in it would not survive.
+func TestSignupIgnoresTheDeviceNameVariable(t *testing.T) {
+	signupEnvironment(t, "true")
+	t.Setenv("GCX_OAUTH_DEVICE_NAME", "from env")
+	browser := stubSignupBrowser(t, nil)
+
+	stderr, err := runSignup(t, "--config", filepath.Join(t.TempDir(), "config.yaml"))
+	require.NoError(t, err, stderr)
+	require.Equal(t, 1, browser.started())
+	assert.Empty(t, browser.options[0].DeviceName)
+}
+
 // TestSignupSavesTheNewStack covers the whole route with the browser step
 // stubbed: no prompt, the signup entry page, and a saved connection under the
 // context name fixed before the browser opened.

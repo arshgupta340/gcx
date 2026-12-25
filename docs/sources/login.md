@@ -172,6 +172,28 @@ When you run this:
 3. Complete the OAuth flow in the browser. `gcx` receives the tokens on a local callback and writes them to the stack entry bound by `my-stack`.
 4. The Cloud platform step can keep an existing Cloud Access Policy (CAP) token or unexpired Cloud OAuth credential, accept a new CAP, run the experimental direct Cloud OAuth flow, or skip Cloud functionality. Refer to [Grafana Cloud product APIs](#grafana-cloud-product-apis).
 
+### Name the device
+
+By default, `gcx` labels the login's authorization grant in Grafana with the
+host name of the computer that runs `gcx`. To tell several logins from one
+computer apart, or to keep the host name out of the grant, choose another name:
+
+```bash
+gcx login my-stack --server https://my-stack.grafana.net --oauth \
+  --oauth-device-name 'gcx:my-stack@workstation-01'
+```
+
+- To use the same name for every `gcx login`, set `GCX_OAUTH_DEVICE_NAME`
+  instead. `--oauth-device-name` takes precedence over it.
+- `gcx signup` always sends the host name. It has no such flag and ignores the
+  variable.
+- The name works the same way with `--oauth-manual`.
+- `gcx` doesn't save the name. Set it again when you re-authenticate.
+- Don't put a secret in the name. It's part of the login URL that `gcx` prints,
+  and it's visible in the authorization grant.
+- A blank `GCX_OAUTH_DEVICE_NAME` is ignored. A blank `--oauth-device-name` is
+  an error.
+
 ### Required role
 
 The OAuth consent step is gated by the `grafana-assistant-app.tokens.gcx:access` permission, granted by the gcx User role that the `grafana-assistant-app` plugin registers (available since plugin version 2.0.26). Grafana assigns the role automatically to users with the basic role Viewer or higher. The permission only allows minting `gcx` tokens for the requesting user. Proxied requests run with the user's own identity and RBAC permissions. If the consent page shows a `Permission Required` error, refer to [Troubleshooting](#troubleshooting).

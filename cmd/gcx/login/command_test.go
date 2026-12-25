@@ -2731,6 +2731,71 @@ func TestOAuthManualFlagParses(t *testing.T) {
 	}
 }
 
+// TestLoginOAuthDeviceName runs the command up to the browser step and checks
+// the name that the flow receives. An empty one means the host name.
+func TestLoginOAuthDeviceName(t *testing.T) {
+	const envKey = "GCX_OAUTH_DEVICE_NAME"
+	tests := []struct {
+		name string
+		env  string
+		args []string
+		want string
+	}{
+		{name: "neither"},
+		{name: "flag", args: []string{"--oauth-device-name", " from flag "}, want: "from flag"},
+		{name: "environment", env: " from env ", want: "from env"},
+		{name: "flag beats environment", env: "from env", args: []string{"--oauth-device-name", "from flag"}, want: "from flag"},
+		{name: "blank environment is ignored", env: "  "},
+	}
+	for _, mode := range []string{"--oauth", "--oauth-manual"} {
+		for _, tt := range tests {
+			t.Run(mode+"/"+tt.name, func(t *testing.T) {
+				signupEnvironment(t, "true")
+				t.Setenv(envKey, tt.env)
+				browser := stubSignupBrowser(t, nil)
+
+				cmd := Command()
+				cmd.SetOut(&bytes.Buffer{})
+				cmd.SetErr(&bytes.Buffer{})
+				cmd.SetArgs(append([]string{
+					"prod", "--config", filepath.Join(t.TempDir(), "config.yaml"), "--server", browser.stack, "--cloud", mode,
+				}, tt.args...))
+				require.NoError(t, cmd.ExecuteContext(t.Context()))
+
+				require.Equal(t, 1, browser.started())
+				assert.Equal(t, tt.want, browser.options[0].DeviceName)
+				assert.Equal(t, mode == "--oauth-manual", browser.options[0].Manual)
+			})
+		}
+	}
+}
+
+// TestLoginRejectsBlankOAuthDeviceName keeps an unset shell variable from
+// sending the host name that the flag was meant to replace, even when the
+// environment variable could supply another name.
+func TestLoginRejectsBlankOAuthDeviceName(t *testing.T) {
+	for _, value := range []string{"", "  "} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			signupEnvironment(t, "true")
+			t.Setenv("GCX_OAUTH_DEVICE_NAME", "from env")
+			browser := stubSignupBrowser(t, nil)
+
+			cmd := Command()
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			cmd.SetArgs([]string{
+				"prod", "--config", filepath.Join(t.TempDir(), "config.yaml"), "--server", browser.stack, "--cloud", "--oauth", "--oauth-device-name", value,
+			})
+			err := cmd.ExecuteContext(t.Context())
+
+			var usage *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usage)
+			assert.Contains(t, usage.Message, "--oauth-device-name must not be empty")
+			assert.Zero(t, browser.started(), "the error must come before the browser step")
+		})
+	}
+}
+
 // TestOAuthTokenConflictNamesEveryFlag pins the conflict message. The condition
 // covers --oauth-manual too, so a message that names --oauth alone reports a
 // flag that the user never typed.

@@ -97,6 +97,9 @@ type Inputs struct {
 	// from the browser address bar. It is mutually exclusive with
 	// OAuthCallbackPort.
 	OAuthManual bool
+	// OAuthDeviceName labels the login's authorization grant in Grafana. Empty
+	// means the host name.
+	OAuthDeviceName string
 	// Reader supplies the pasted redirect URL for OAuthManual. It is never
 	// defaulted to os.Stdin here: internal/login is UI-free (NC-001) and never
 	// touches process streams. CLI callers pass cmd.InOrStdin().
@@ -817,10 +820,11 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 			w = io.Discard
 		}
 		authOpts := auth.Options{
-			Writer: w,
-			Reader: opts.Reader,
-			Port:   opts.OAuthCallbackPort,
-			Manual: opts.OAuthManual,
+			Writer:     w,
+			Reader:     opts.Reader,
+			Port:       opts.OAuthCallbackPort,
+			Manual:     opts.OAuthManual,
+			DeviceName: opts.OAuthDeviceName,
 		}
 		if opts.Server == "" {
 			// No stack yet: the browser starts at the Grafana Cloud launcher.
